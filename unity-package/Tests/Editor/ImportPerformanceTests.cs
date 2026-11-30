@@ -241,7 +241,7 @@ namespace SilverEcho.ForsakenWorld.Tests
                     var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(result.PrefabPath);
                     Assert.IsNotNull(prefab);
                     Assert.IsNotNull(prefab.GetComponent<MeshFilter>().sharedMesh);
-                    Assert.IsNotNull(prefab.GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_Albedo"));
+                    Assert.IsNotNull(prefab.GetComponent<MeshRenderer>().sharedMaterial.PipelineAlbedo());
                     prefabGuid = AssetDatabase.AssetPathToGUID(result.PrefabPath);
                     meshGuid = AssetDatabase.AssetPathToGUID(result.MeshPath);
                     Assert.AreEqual(1, session.Statistics.WriteBatches);

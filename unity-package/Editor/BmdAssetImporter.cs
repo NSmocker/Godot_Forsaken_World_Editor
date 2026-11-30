@@ -8,11 +8,10 @@ using Object = UnityEngine.Object;
 
 namespace SilverEcho.ForsakenWorld.Editor
 {
-    [ScriptedImporter(4, "bmd")]
+    [ScriptedImporter(5, "bmd")]
     public sealed class BmdAssetImporter : ScriptedImporter
     {
         [SerializeField, HideInInspector] private string originalPath;
-        private const string ShaderFolder = "Packages/com.silverechogames.forsaken-world-editor/Runtime/Shaders/";
 
         public override void OnImportAsset(AssetImportContext context)
         {
@@ -39,14 +38,15 @@ namespace SilverEcho.ForsakenWorld.Editor
             Material[] materials = null;
             if (building.Surfaces.Length != 0)
             {
-                var shaderPath = ShaderFolder + (AngelicaRenderPipeline.IsHdrp
-                    ? "AngelicaLitModelHdrp.shader" : "AngelicaLitModel.shader");
-                var shader = context.GetReferenceToAssetMainObject(shaderPath) as Shader ??
-                    AngelicaRenderPipeline.Find(BuildingAssetImporter.HdrpShaderName,
-                        BuildingAssetImporter.ShaderName, "Hidden/InternalErrorShader");
+                if (LitModelPipelineMaterial.FindShader() == null)
+                {
+                    context.LogImportError("Pipeline Lit shader is unavailable. Use a URP or HDRP project.");
+                    return;
+                }
+
                 mesh = BuildingAssetImporter.BuildMesh(building, modelName);
                 context.AddObjectToAsset("mesh", mesh);
-                materials = BuildMaterials(context, building, shader);
+                materials = BuildMaterials(context, building);
             }
             else if (!building.CollideOnly)
             {
@@ -62,7 +62,7 @@ namespace SilverEcho.ForsakenWorld.Editor
             context.SetMainObject(root);
         }
 
-        private Material[] BuildMaterials(AssetImportContext context, AssembledBuilding building, Shader shader)
+        private Material[] BuildMaterials(AssetImportContext context, AssembledBuilding building)
         {
             var materials = new Material[building.Surfaces.Length];
             var shared = new Dictionary<(string Texture, bool TwoSided), Material>();
@@ -83,7 +83,7 @@ namespace SilverEcho.ForsakenWorld.Editor
                             context.LogImportWarning("Building texture not found: " + surface.TextureName);
                     }
 
-                    material = BuildingAssetImporter.CreateLitModelMaterial(surface, shader, texture);
+                    material = BuildingAssetImporter.CreateLitModelMaterial(surface, texture);
                     context.AddObjectToAsset((surface.TwoSided ? "material:2:" : "material:1:") + reference, material);
                     shared.Add(key, material);
                 }

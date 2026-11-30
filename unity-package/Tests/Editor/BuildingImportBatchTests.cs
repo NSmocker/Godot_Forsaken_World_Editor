@@ -66,7 +66,7 @@ namespace SilverEcho.ForsakenWorld.Tests
                 Assert.AreEqual(32, instances.Length);
                 Assert.IsTrue(instances
                     .Select(b => b.GetComponent<MeshRenderer>()).All(r => r != null &&
-                    r.sharedMaterial != null && r.sharedMaterial.GetTexture("_Albedo") != null));
+                    r.sharedMaterial != null && r.sharedMaterial.PipelineAlbedo() != null));
             }
             finally
             {

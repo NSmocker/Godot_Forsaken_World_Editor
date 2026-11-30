@@ -47,6 +47,8 @@ namespace SilverEcho.ForsakenWorld.Editor
             public bool MissingBsdFile;
             public readonly List<string> BuildingPaths = new List<string>();
             public readonly List<string> Warnings = new List<string>();
+            public bool LitModelsReady = true;
+            public int DeletedProjectBmds;
         }
 
         /// <summary>
@@ -245,8 +247,12 @@ namespace SilverEcho.ForsakenWorld.Editor
                 sourceInfo.ImportDate = System.DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
 
                 Progress(showProgress, "Buildings", 0.5f);
+                var litModels = new LitModelBatch();
                 if (includeTerrain)
-                    PlaceBuildings(trn2File, index, decoder, root, world, result, showProgress, sectors);
+                {
+                    PlaceBuildings(trn2File, index, decoder, root, world, result, showProgress, sectors, folder, litModels);
+                    result.LitModelsReady = litModels.Ready;
+                }
 
                 if (world.Document != null)
                 {
@@ -297,6 +303,8 @@ namespace SilverEcho.ForsakenWorld.Editor
                     }
                 }
                 GameDataImportSession.SaveAssets();
+                if (includeTerrain && litModels.Ready)
+                    result.DeletedProjectBmds = LitModelFbxExporter.DeleteUnreferencedProjectBmds(litModels.ProjectBmds);
                 return result;
             }
             finally
@@ -473,6 +481,12 @@ namespace SilverEcho.ForsakenWorld.Editor
             return index < 0 ? null : path.Substring(index + prefix.Length + 1);
         }
 
+        private sealed class LitModelBatch
+        {
+            internal bool Ready = true;
+            internal readonly List<string> ProjectBmds = new List<string>();
+        }
+
         private static void PlaceBuildings(
             GameDataFile trn2File,
             GameDataIndex index,
@@ -481,7 +495,9 @@ namespace SilverEcho.ForsakenWorld.Editor
             WorldBundle world,
             Result result,
             bool showProgress,
-            MapSectorFilter sectors)
+            MapSectorFilter sectors,
+            string folder,
+            LitModelBatch litModels)
         {
             var mapName = trn2File.Name;
             List<string> only = null;
@@ -546,33 +562,31 @@ namespace SilverEcho.ForsakenWorld.Editor
                     var source = building.Source;
                     var file = source.ExternalFile;
                     Progress(showProgress, "Building " + source.RelativePath, 0.5f);
-                    var prefab = building.ProjectModel;
-                    var name = prefab != null ? prefab.name : file.DisplayName;
-                    if (prefab == null)
+                    var displayName = building.ProjectModel != null ? building.ProjectModel.name :
+                        file != null ? file.DisplayName : source.RelativePath;
+                    var exported = ExportSectorLitModel(building, index, decoder, folder, result.Warnings);
+                    if (!exported.Success)
                     {
-                        BuildingAssetImporter.Result imported;
-                        try
-                        {
-                            imported = BuildingAssetImporter.Import(
-                                file, index, decoder, showProgress: false, parsedDocument: building.Document);
-                        }
-                        catch (Exception e) when (
-                            e is IOException || e is InvalidDataException || e is InvalidOperationException ||
-                            e is NotSupportedException || e is FileNotFoundException)
-                        {
-                            result.Warnings.Add(file.RelativePath + ": " + e.Message);
-                            continue;
-                        }
-
-                        result.Warnings.AddRange(imported.Warnings);
-                        if (imported.Skipped || string.IsNullOrEmpty(imported.PrefabPath))
-                            continue;
-                        prefab = AssetDatabase.LoadAssetAtPath<GameObject>(imported.PrefabPath);
+                        litModels.Ready = false;
+                        result.Warnings.Add(source.RelativePath + ": " +
+                            (string.IsNullOrEmpty(exported.Error) ? "FBX export failed." : exported.Error));
+                        continue;
                     }
 
+                    if (!exported.TexturesLinked)
+                    {
+                        litModels.Ready = false;
+                        result.Warnings.Add(source.RelativePath + ": " +
+                            (string.IsNullOrEmpty(exported.Error) ? "Textures did not link." : exported.Error));
+                    }
+
+                    if (LitModelFbxExporter.IsDeletableProjectBmd(source.ProjectPath))
+                        litModels.ProjectBmds.Add(source.ProjectPath);
+                    var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(exported.ModelPath);
                     var instance = prefab != null ? PrefabUtility.InstantiatePrefab(prefab) as GameObject : null;
                     if (instance == null)
                     {
+                        litModels.Ready = false;
                         result.Warnings.Add(source.RelativePath + ": could not instantiate the building.");
                         continue;
                     }
@@ -589,17 +603,23 @@ namespace SilverEcho.ForsakenWorld.Editor
                         groups[groupName] = group;
                     }
 
-                    instance.name = Sanitize(name);
+                    instance.name = Sanitize(displayName);
                     instance.transform.SetParent(group, false);
-
-                    // Add round-trip tracking for buildings
-                    var litInstance = instance.GetComponent<LitModelInstance>();
-                    if (litInstance == null)
+                    ApplyLitModelPose(instance, building);
+                    var renderer = instance.GetComponent<MeshRenderer>();
+                    if (renderer != null)
                     {
-                        litInstance = instance.AddComponent<LitModelInstance>();
-                        litInstance.OriginalBmdPath = file.RelativePath;
+                        renderer.shadowCastingMode = ShadowCastingMode.Off;
+                        renderer.receiveShadows = false;
                     }
-                    litInstance.OriginalEcwldIndex = -1; // Will be filled from ecwld if available
+
+                    var litInstance = instance.GetComponent<LitModelInstance>() ?? instance.AddComponent<LitModelInstance>();
+                    var existing = building.ProjectModel != null ? building.ProjectModel.GetComponent<LitModelInstance>() : null;
+                    litInstance.SourceData = null;
+                    litInstance.OriginalBmdPath = existing != null && !string.IsNullOrEmpty(existing.OriginalBmdPath)
+                        ? existing.OriginalBmdPath
+                        : file != null ? file.RelativePath : source.RelativePath;
+                    litInstance.OriginalEcwldIndex = existing != null ? existing.OriginalEcwldIndex : -1;
                     litInstance.RecordOriginalTransform();
 
                     result.Buildings++;
@@ -609,6 +629,134 @@ namespace SilverEcho.ForsakenWorld.Editor
 
             if (buildingsRoot.transform.childCount == 0)
                 Object.DestroyImmediate(buildingsRoot);
+        }
+
+        private static LitModelFbxExporter.ExportResult ExportSectorLitModel(
+            PreparedBuilding building, GameDataIndex index, GfxTextDecoder decoder, string folder, List<string> warnings)
+        {
+            var relative = building.Source.RelativePath;
+            var fbxPath = LitModelFbxExporter.AssetPath(folder, relative);
+            Mesh mesh = null;
+            var ownsMesh = false;
+            try
+            {
+                LitModelFbxExporter.Slot[] slots;
+                if (building.ProjectModel != null)
+                {
+                    mesh = building.ProjectModel.GetComponent<MeshFilter>()?.sharedMesh;
+                    if (mesh == null)
+                        return FailedExport(relative + ": building has no drawable surfaces.");
+                    var materials = building.ProjectModel.GetComponent<MeshRenderer>()?.sharedMaterials ?? Array.Empty<Material>();
+                    var expected = TextureNames(building.ProjectModel.GetComponent<LitModelInstance>()?.SourceData, decoder);
+                    slots = new LitModelFbxExporter.Slot[Math.Max(materials.Length, expected.Count)];
+                    for (var i = 0; i < slots.Length; i++)
+                    {
+                        var material = i < materials.Length ? materials[i] : null;
+                        var texture = LitModelPipelineMaterial.Albedo(material);
+                        var textureName = i < expected.Count ? expected[i] : texture != null ? texture.name : null;
+                        if (texture == null && !string.IsNullOrEmpty(textureName))
+                            texture = ResolveBuildingTexture(index, textureName, warnings);
+                        slots[i] = new LitModelFbxExporter.Slot
+                        {
+                            Name = material != null ? material.name : "lit_" + i,
+                            Texture = texture,
+                            TextureName = textureName,
+                            TwoSided = LitModelPipelineMaterial.IsTwoSided(material)
+                        };
+                    }
+                }
+                else
+                {
+                    var assembled = BmdMeshAssembler.Assemble(building.Document);
+                    if (assembled.Surfaces.Length == 0)
+                        return FailedExport(relative + ": building has no drawable surfaces.");
+                    mesh = BuildingAssetImporter.BuildMesh(assembled, Sanitize(Path.GetFileNameWithoutExtension(relative)));
+                    ownsMesh = true;
+                    slots = new LitModelFbxExporter.Slot[assembled.Surfaces.Length];
+                    for (var i = 0; i < assembled.Surfaces.Length; i++)
+                    {
+                        var surface = assembled.Surfaces[i];
+                        slots[i] = new LitModelFbxExporter.Slot
+                        {
+                            Name = string.IsNullOrEmpty(surface.TextureName)
+                                ? surface.Name : Path.GetFileNameWithoutExtension(surface.TextureName),
+                            TextureName = surface.TextureName,
+                            Texture = ResolveBuildingTexture(index, surface.TextureName, warnings),
+                            TwoSided = surface.TwoSided
+                        };
+                    }
+                }
+
+                return LitModelFbxExporter.Export(
+                    fbxPath, Sanitize(Path.GetFileNameWithoutExtension(relative)), mesh, slots);
+            }
+            catch (Exception exception) when (
+                exception is IOException || exception is InvalidDataException || exception is InvalidOperationException ||
+                exception is NotSupportedException || exception is FileNotFoundException)
+            {
+                return FailedExport(exception.Message);
+            }
+            finally
+            {
+                if (ownsMesh && mesh != null)
+                    Object.DestroyImmediate(mesh);
+            }
+        }
+
+        private static LitModelFbxExporter.ExportResult FailedExport(string error)
+        {
+            return new LitModelFbxExporter.ExportResult { Error = error };
+        }
+
+        private static List<string> TextureNames(BmdAsset data, GfxTextDecoder decoder)
+        {
+            var names = new List<string>();
+            if (data == null)
+                return names;
+            var document = data.ReadDocument(decoder);
+            if (document?.Meshes == null)
+                return names;
+            foreach (var mesh in document.Meshes)
+                names.Add(mesh != null ? mesh.Texture : null);
+            return names;
+        }
+
+        private static Texture2D ResolveBuildingTexture(GameDataIndex index, string textureName, List<string> warnings)
+        {
+            if (string.IsNullOrEmpty(textureName) || index == null)
+                return null;
+            if (!index.TryResolve(textureName, out var textureFile, out var error, true))
+            {
+                warnings.Add("Building texture " + textureName + " not found" +
+                    (string.IsNullOrEmpty(error) ? string.Empty : " (" + error + ")"));
+                return null;
+            }
+
+            var imported = AssembledTextureImporter.ImportOrUpdate(textureFile.FullPath, textureFile.RelativePath);
+            if (imported.Texture == null && !string.IsNullOrEmpty(imported.Error))
+                warnings.Add(imported.Error);
+            return imported.Texture;
+        }
+
+        private static void ApplyLitModelPose(GameObject instance, PreparedBuilding building)
+        {
+            if (building.ProjectModel != null)
+            {
+                var source = building.ProjectModel.transform;
+                instance.transform.localPosition = source.localPosition;
+                instance.transform.localRotation = source.localRotation;
+                instance.transform.localScale = source.localScale;
+                return;
+            }
+
+            var assembled = BmdMeshAssembler.Assemble(building.Document);
+            var position = assembled.LocalPosition;
+            var rotation = assembled.LocalRotation;
+            var scale = assembled.LocalScale;
+            instance.transform.SetLocalPositionAndRotation(
+                new Vector3(position[0], position[1], position[2]),
+                new Quaternion(rotation[0], rotation[1], rotation[2], rotation[3]));
+            instance.transform.localScale = new Vector3(scale[0], scale[1], scale[2]);
         }
 
         private sealed class PreparedBuilding

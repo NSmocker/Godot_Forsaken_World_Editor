@@ -44,7 +44,7 @@ namespace SilverEcho.ForsakenWorld.Tests
                 Assert.AreEqual(path, AssetDatabase.GetAssetPath(model));
                 Assert.AreEqual(path, AssetDatabase.GetAssetPath(mesh));
                 Assert.AreEqual(path, AssetDatabase.GetAssetPath(material));
-                Assert.AreSame(AssetDatabase.LoadAssetAtPath<Texture2D>(texture), material.GetTexture("_Albedo"));
+                Assert.AreSame(AssetDatabase.LoadAssetAtPath<Texture2D>(texture), material.PipelineAlbedo());
                 Assert.AreEqual(3, mesh.vertexCount);
                 Assert.AreEqual(1, mesh.subMeshCount);
                 Assert.AreEqual((float)CullMode.Off, material.GetFloat("_Cull"));
@@ -88,14 +88,14 @@ namespace SilverEcho.ForsakenWorld.Tests
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
                 var root = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 Assert.IsNotNull(root);
-                Assert.IsNull(root.GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_Albedo"));
+                Assert.IsNull(root.GetComponent<MeshRenderer>().sharedMaterial.PipelineAlbedo());
 
                 WriteAsset(texture, BuildTexture());
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
                 root = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 Assert.IsNotNull(root);
                 Assert.AreSame(AssetDatabase.LoadAssetAtPath<Texture2D>(texture),
-                    root.GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_Albedo"));
+                    root.GetComponent<MeshRenderer>().sharedMaterial.PipelineAlbedo());
             }
             finally { AssetDatabase.DeleteAsset(folder); }
         }
@@ -112,13 +112,13 @@ namespace SilverEcho.ForsakenWorld.Tests
                 WriteAsset(path, BuildSource(reference.Replace('/', '\\')));
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
                 var root = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-                Assert.IsNull(root.GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_Albedo"));
+                Assert.IsNull(root.GetComponent<MeshRenderer>().sharedMaterial.PipelineAlbedo());
 
                 WriteAsset(texture, BuildTexture());
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
                 root = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 Assert.AreEqual(AssetDatabase.AssetPathToGUID(texture), AssetDatabase.AssetPathToGUID(
-                    AssetDatabase.GetAssetPath(root.GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_Albedo"))));
+                    AssetDatabase.GetAssetPath(root.GetComponent<MeshRenderer>().sharedMaterial.PipelineAlbedo())));
             }
             finally
             {
@@ -143,13 +143,13 @@ namespace SilverEcho.ForsakenWorld.Tests
                 WriteAsset(path, BuildSource(reference.Replace('/', '\\')));
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
                 var root = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-                Assert.IsNull(root.GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_Albedo"));
+                Assert.IsNull(root.GetComponent<MeshRenderer>().sharedMaterial.PipelineAlbedo());
 
                 WriteAsset(texture, BuildTexture());
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
                 root = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 Assert.AreEqual(texture, AssetDatabase.GetAssetPath(
-                    root.GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_Albedo")));
+                    root.GetComponent<MeshRenderer>().sharedMaterial.PipelineAlbedo()));
             }
             finally { AssetDatabase.DeleteAsset(folder); }
         }
@@ -170,7 +170,7 @@ namespace SilverEcho.ForsakenWorld.Tests
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
                 var root = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 Assert.AreEqual(texture, AssetDatabase.GetAssetPath(
-                    root.GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_Albedo")));
+                    root.GetComponent<MeshRenderer>().sharedMaterial.PipelineAlbedo()));
             }
             finally
             {
@@ -195,7 +195,7 @@ namespace SilverEcho.ForsakenWorld.Tests
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
                 var root = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 Assert.AreEqual(AssetDatabase.AssetPathToGUID(texture), AssetDatabase.AssetPathToGUID(
-                    AssetDatabase.GetAssetPath(root.GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_Albedo"))));
+                    AssetDatabase.GetAssetPath(root.GetComponent<MeshRenderer>().sharedMaterial.PipelineAlbedo())));
             }
             finally
             {
@@ -223,7 +223,7 @@ namespace SilverEcho.ForsakenWorld.Tests
                 LogAssert.Expect(LogType.Error, "Unsupported " + folder + "/" + reference + " file.");
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
                 var material = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponent<MeshRenderer>().sharedMaterial;
-                var texture = material.GetTexture("_Albedo") as Texture2D;
+                var texture = material.PipelineAlbedo() as Texture2D;
                 Assert.IsNotNull(texture);
                 Assert.AreEqual(path, AssetDatabase.GetAssetPath(texture));
                 Assert.AreEqual(2, texture.mipmapCount);
@@ -276,7 +276,7 @@ namespace SilverEcho.ForsakenWorld.Tests
                 Assert.AreEqual(bmd, root.GetComponent<LitModelInstance>().OriginalBmdPath);
                 CollectionAssert.AreEqual(bytes, File.ReadAllBytes(AngelicaAssetFolders.AssetPathToAbsolute(path)));
                 Assert.AreSame(AssetDatabase.LoadAssetAtPath<Texture2D>(AssembledTextureImporter.GetTextureAssetPath(texture)),
-                    root.GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_Albedo"));
+                    root.GetComponent<MeshRenderer>().sharedMaterial.PipelineAlbedo());
             }
             finally
             {

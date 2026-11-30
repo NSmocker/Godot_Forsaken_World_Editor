@@ -3,6 +3,7 @@
   "rootNamespace": "SilverEcho.ForsakenWorld.Editor",
   "references": [
     "ForsakenWorld.Core",
+    "Unity.Formats.Fbx.Editor",
     "UnityEngine.UI",
     "Unity.TextMeshPro"
   ],

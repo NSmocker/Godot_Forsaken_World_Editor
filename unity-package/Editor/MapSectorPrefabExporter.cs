@@ -49,9 +49,7 @@ namespace SilverEcho.ForsakenWorld.Editor
                         foreach (Transform building in group)
                         {
                             var parent = Group(Group(roots[Owner(building.position)].transform, "Buildings"), group.name);
-                            var litInstance = building.GetComponent<LitModelInstance>();
-                            var model = litInstance?.SourceData != null
-                                ? PrefabUtility.GetCorrespondingObjectFromSource(building.gameObject) : null;
+                            var model = PrefabUtility.GetCorrespondingObjectFromSource(building.gameObject);
                             Copy(building, parent, model);
                         }
 
@@ -225,6 +223,13 @@ namespace SilverEcho.ForsakenWorld.Editor
             copy.name = source.name;
             copy.transform.SetPositionAndRotation(source.position, source.rotation);
             copy.transform.localScale = source.lossyScale;
+            var lit = source.GetComponent<LitModelInstance>();
+            if (lit != null)
+            {
+                var destination = copy.GetComponent<LitModelInstance>() ?? copy.AddComponent<LitModelInstance>();
+                EditorUtility.CopySerialized(lit, destination);
+            }
+
             return copy;
         }
 

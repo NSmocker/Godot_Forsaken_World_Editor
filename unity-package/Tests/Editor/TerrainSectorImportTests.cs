@@ -269,11 +269,16 @@ namespace SilverEcho.ForsakenWorld.Tests
             try
             {
                 var result = ImportMap(0);
+                string mapFolder = MapAssetImporter.GetOutputFolder(mapFile.RelativePath);
                 Assert.AreEqual(1, result.Buildings, string.Join("\n", result.Warnings));
                 Assert.AreEqual(1, result.SkippedOutsideSectors);
                 Assert.IsTrue(result.Warnings.Any(w => w.Contains("outside the selected sectors")));
                 Assert.IsFalse(AssetDatabase.IsValidFolder(outsideFolder));
-                Assert.IsTrue(AssetDatabase.IsValidFolder(insideFolder));
+                Assert.IsFalse(AssetDatabase.IsValidFolder(insideFolder));
+                Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(
+                    LitModelFbxExporter.AssetPath(mapFolder, "inside.bmd")));
+                Assert.IsNull(AssetDatabase.LoadAssetAtPath<GameObject>(
+                    LitModelFbxExporter.AssetPath(mapFolder, "outside.bmd")));
             }
             finally
             {
@@ -306,13 +311,19 @@ namespace SilverEcho.ForsakenWorld.Tests
                 index.Scan();
 
                 var result = ImportMap(0);
+                string outputFolder = MapAssetImporter.GetOutputFolder(mapFile.RelativePath);
+                string wallFbx = LitModelFbxExporter.AssetPath(outputFolder, "36/wall.bmd");
+                string customFbx = LitModelFbxExporter.AssetPath(outputFolder, "36/custom.bmd");
+                string fallbackFbx = LitModelFbxExporter.AssetPath(outputFolder, "37/wall.bmd");
                 Assert.AreEqual(3, result.Buildings, string.Join("\n", result.Warnings));
                 Assert.AreEqual(0, result.SkippedOutsideSectors);
-                CollectionAssert.AreEquivalent(new[]
-                {
-                    projectModel, projectOnly, BuildingAssetImporter.GetOutputFolder(fallback) + "/wall.prefab"
-                }, result.BuildingPaths);
+                CollectionAssert.AreEquivalent(new[] { wallFbx, customFbx, fallbackFbx }, result.BuildingPaths);
                 Assert.IsFalse(AssetDatabase.IsValidFolder(BuildingAssetImporter.GetOutputFolder(shadowed)));
+                if (result.LitModelsReady)
+                {
+                    Assert.IsNull(AssetDatabase.LoadAssetAtPath<GameObject>(projectModel));
+                    Assert.IsNull(AssetDatabase.LoadAssetAtPath<GameObject>(projectOnly));
+                }
 
                 var sector = AssetDatabase.LoadAssetAtPath<GameObject>(result.SectorPrefabPaths.Single());
                 var wall = sector.transform.Find("Buildings/36/Wall");
@@ -320,8 +331,9 @@ namespace SilverEcho.ForsakenWorld.Tests
                 Assert.AreEqual(-1.75f, wall.localPosition.x);
                 Assert.AreEqual(-1f, sector.transform.Find("Buildings/37/wall").localPosition.x);
                 var placed = wall.GetComponents<LitModelInstance>().Single();
-                Assert.AreEqual(projectModel, AssetDatabase.GetAssetPath(placed.SourceData));
-                Assert.AreEqual(projectModel, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(wall));
+                Assert.IsNull(placed.SourceData);
+                Assert.AreEqual(wallFbx, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(wall));
+                Assert.IsFalse(LitModelPipelineMaterial.UsesAngelicaLitModel(wall.GetComponent<MeshRenderer>().sharedMaterial));
             }
             finally
             {
@@ -360,8 +372,17 @@ namespace SilverEcho.ForsakenWorld.Tests
                 var dropped = GameDataDropImporter.Import(index, new[] { mapFile.FullPath }, decoder, false);
                 Assert.IsEmpty(dropped.Errors);
                 Assert.AreEqual(fallback, dropped.Graph.ImportOrder.Single(node => node.File.Extension == "bmd").File.RelativePath);
-                CollectionAssert.AreEquivalent(new[] { projectPath, BuildingAssetImporter.GetNativeAssetPath(fallback) },
-                    dropped.Maps.Single().BuildingPaths);
+                string mapFolder = MapAssetImporter.GetOutputFolder(mapFile.RelativePath);
+                CollectionAssert.AreEquivalent(new[]
+                {
+                    LitModelFbxExporter.AssetPath(mapFolder, "36/wall.bmd"),
+                    LitModelFbxExporter.AssetPath(mapFolder, "37/wall.bmd")
+                }, dropped.Maps.Single().BuildingPaths);
+                if (dropped.Maps.Single().LitModelsReady)
+                {
+                    Assert.IsNull(AssetDatabase.LoadAssetAtPath<GameObject>(projectPath));
+                    Assert.IsNull(AssetDatabase.LoadAssetAtPath<GameObject>(BuildingAssetImporter.GetNativeAssetPath(fallback)));
+                }
                 Assert.IsFalse(AssetDatabase.IsValidFolder(BuildingAssetImporter.GetOutputFolder(model)));
             }
             finally

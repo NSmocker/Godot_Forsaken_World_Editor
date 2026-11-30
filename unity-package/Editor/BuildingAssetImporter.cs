@@ -5,7 +5,6 @@ using System.Security.Cryptography;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
-using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
@@ -135,10 +134,10 @@ namespace SilverEcho.ForsakenWorld.Editor
             if (file == null || index == null)
                 throw new ArgumentNullException();
 
-            var shader = AngelicaRenderPipeline.Find(HdrpShaderName, ShaderName);
+            var shader = LitModelPipelineMaterial.FindShader();
             if (shader == null || !shader.isSupported || ShaderUtil.ShaderHasError(shader))
                 throw new InvalidOperationException(
-                    "Angelica LitModel shader is unavailable. Use a URP project and resolve shader compilation errors.");
+                    "Pipeline Lit shader is unavailable. Use a URP or HDRP project.");
 
             var parser = new BmdParser(decoder);
             var document = parsedDocument ?? parser.Parse(File.ReadAllBytes(file.FullPath), file.RelativePath);
@@ -196,7 +195,7 @@ namespace SilverEcho.ForsakenWorld.Editor
                     Material material;
                     if (!shared.TryGetValue(key, out material))
                     {
-                        material = CreateMaterial(surface, shader, index, result.Warnings);
+                        material = CreateMaterial(surface, index, result.Warnings);
                         var matName = Sanitize(
                             string.IsNullOrEmpty(surface.TextureName)
                                 ? "litmodel_" + i
@@ -315,40 +314,30 @@ namespace SilverEcho.ForsakenWorld.Editor
         }
 
         private static Material CreateMaterial(
-            AssembledBuildingSurface surface, Shader shader, GameDataIndex index, List<string> warnings)
+            AssembledBuildingSurface surface, GameDataIndex index, List<string> warnings)
         {
             if (string.IsNullOrEmpty(surface.TextureName))
-                return CreateLitModelMaterial(surface, shader, null);
+                return CreateLitModelMaterial(surface, null);
 
             if (!index.TryResolve(surface.TextureName, out var textureFile, out var error, true))
             {
                 warnings.Add("Building texture " + surface.TextureName + " not found" +
                     (string.IsNullOrEmpty(error) ? string.Empty : " (" + error + ")"));
-                return CreateLitModelMaterial(surface, shader, null);
+                return CreateLitModelMaterial(surface, null);
             }
 
             var imported = AssembledTextureImporter.ImportOrUpdate(textureFile.FullPath, textureFile.RelativePath);
             if (imported.Texture == null && !string.IsNullOrEmpty(imported.Error))
                 warnings.Add(imported.Error);
-            return CreateLitModelMaterial(surface, shader, imported.Texture);
+            return CreateLitModelMaterial(surface, imported.Texture);
         }
 
-        internal static Material CreateLitModelMaterial(AssembledBuildingSurface surface, Shader shader, Texture2D texture)
+        internal static Material CreateLitModelMaterial(AssembledBuildingSurface surface, Texture2D texture)
         {
-            var material = new Material(shader)
-            {
-                name = string.IsNullOrEmpty(surface.Name) ? "LitModel" : surface.Name
-            };
-            material.SetFloat("_AlphaRef", DefaultAlphaRef);
-            material.SetFloat("_Brightness", DefaultLitModelBrightness);
-            material.SetFloat("_HasDayNightColors", 1f);
-            material.SetFloat("_Cull", surface.TwoSided ? (float)CullMode.Off : (float)CullMode.Back);
-            if (texture != null)
-            {
-                material.SetTexture("_Albedo", texture);
-                material.SetFloat("_AlbedoIsSRGB", GraphicsFormatUtility.IsSRGBFormat(texture.graphicsFormat) ? 1f : 0f);
-            }
-            return material;
+            return LitModelPipelineMaterial.Create(
+                string.IsNullOrEmpty(surface.Name) ? "LitModel" : surface.Name,
+                surface.TwoSided,
+                texture);
         }
 
         private static void Progress(bool show, string text, float value)
