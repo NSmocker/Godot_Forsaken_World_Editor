@@ -11,6 +11,9 @@ namespace SilverEcho.ForsakenWorld.Editor
     /// <summary>Rewrites BMD-based sector prefabs so each unique litmodel is one shared FBX.</summary>
     public static class MapSectorFbxRebuild
     {
+        /// <summary>Sectors loaded, exported and released together. One sector keeps a crash from discarding a whole batch.</summary>
+        internal const int SectorBatchSize = 1;
+
         internal sealed class Report
         {
             public int Sectors;
@@ -41,7 +44,8 @@ namespace SilverEcho.ForsakenWorld.Editor
             if (!EditorUtility.DisplayDialog(
                     "Rebuild map sectors",
                     "Знайдено " + sectors.Count + " префаб(ів) секторів у:\n" + string.Join("\n", folders) +
-                    "\n\nЛітмоделі будуть збережені як спільні FBX з Lit-шейдером поточного пайплайну. " +
+                    "\n\nЛітмоделі будуть збережені як спільні FBX з Lit-шейдером поточного пайплайну, " +
+                    "по одному сектору. Завершений сектор одразу пишеться на диск. " +
                     "BMD всередині проєкту видаляються лише якщо всі моделі збереглись і текстури прив'язались. " +
                     "Оригінальні файли гри не змінюються.",
                     "Rebuild",
@@ -100,69 +104,67 @@ namespace SilverEcho.ForsakenWorld.Editor
             if (sectorPrefabs == null || sectorPrefabs.Count == 0)
                 return report;
 
-            var captured = new List<SectorCapture>();
-            for (var i = 0; i < sectorPrefabs.Count; i++)
-            {
-                if (showProgress && EditorUtility.DisplayCancelableProgressBar(
-                        "Rebuild map sectors", sectorPrefabs[i], (float)i / sectorPrefabs.Count))
-                {
-                    ReleaseCapturedMeshes(captured);
-                    report.Ready = false;
-                    report.Errors.Add("Скасовано до запису префабів. BMD не видалено.");
-                    return report;
-                }
-
-                captured.Add(Capture(sectorPrefabs[i]));
-            }
-
             var exports = new Dictionary<string, LitModelFbxExporter.ExportResult>(StringComparer.OrdinalIgnoreCase);
             var projectBmds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var sector in captured)
+            var meshKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var rewritten = 0;
+            var cancelled = false;
+            for (var offset = 0; offset < sectorPrefabs.Count && !cancelled; offset += SectorBatchSize)
             {
-                foreach (var instance in sector.Instances)
+                var count = Math.Min(SectorBatchSize, sectorPrefabs.Count - offset);
+                var label = "Сектори " + (offset + 1) + "–" + (offset + count) + " з " + sectorPrefabs.Count;
+                if (showProgress && EditorUtility.DisplayCancelableProgressBar(
+                        "Rebuild map sectors", label, (float)offset / sectorPrefabs.Count))
                 {
-                    if (!exports.ContainsKey(instance.ExportKey))
+                    cancelled = true;
+                    break;
+                }
+
+                var captured = new List<SectorCapture>(count);
+                try
+                {
+                    for (var i = 0; i < count; i++)
                     {
-                        var exported = LitModelFbxExporter.Export(
-                            instance.FbxPath, instance.Name, instance.Mesh, instance.Slots);
-                        exports.Add(instance.ExportKey, exported);
-                        report.Models++;
-                        if (!exported.Success || !exported.TexturesLinked)
+                        var index = offset + i;
+                        if (showProgress && EditorUtility.DisplayCancelableProgressBar(
+                                "Rebuild map sectors", sectorPrefabs[index] + " (" + (index + 1) + "/" + sectorPrefabs.Count + ")",
+                                (float)index / sectorPrefabs.Count))
                         {
-                            report.Ready = false;
-                            report.Errors.Add((string.IsNullOrEmpty(instance.BmdPath) ? instance.Name : instance.BmdPath) +
-                                ": " + (string.IsNullOrEmpty(exported.Error) ? "FBX або текстури не готові." : exported.Error));
+                            cancelled = true;
+                            break;
                         }
+
+                        captured.Add(Capture(sectorPrefabs[index], meshKeys));
                     }
 
-                    if (LitModelFbxExporter.IsDeletableProjectBmd(instance.BmdPath))
-                        projectBmds.Add(instance.BmdPath);
+                    if (!cancelled)
+                        rewritten += ExportAndRewrite(captured, exports, projectBmds, report);
                 }
+                finally
+                {
+                    ReleaseCapturedMeshes(captured);
+                }
+
+                // Drop the batch before the next one. A crash then keeps the sectors already written.
+                AssetDatabase.SaveAssets();
+                EditorUtility.UnloadUnusedAssetsImmediate();
+                GC.Collect();
+            }
+
+            if (cancelled)
+            {
+                report.Ready = false;
+                report.Errors.Add("Скасовано після " + rewritten + " секторів. Завершені пакети збережено, BMD не видалено.");
+                return report;
             }
 
             if (!report.Ready)
             {
-                ReleaseCapturedMeshes(captured);
-                report.Errors.Add("Не всі litmodels збереглись. Префаби секторів і BMD не змінено.");
+                report.Errors.Add("Записано секторів: " + rewritten + " з " + report.Sectors +
+                    ". Невдалі сектори і BMD не змінено.");
                 return report;
             }
 
-            try
-            {
-                foreach (var sector in captured)
-                {
-                    if (sector.Instances.Count == 0)
-                        continue;
-                    Rewrite(sector, exports);
-                    report.Instances += sector.Instances.Count;
-                }
-            }
-            finally
-            {
-                ReleaseCapturedMeshes(captured);
-            }
-
-            AssetDatabase.SaveAssets();
             report.DeletedBmds = LitModelFbxExporter.DeleteUnreferencedProjectBmds(projectBmds);
             foreach (var path in projectBmds)
             {
@@ -173,7 +175,86 @@ namespace SilverEcho.ForsakenWorld.Editor
             return report;
         }
 
-        private static SectorCapture Capture(string sectorPath)
+        private static int ExportAndRewrite(
+            List<SectorCapture> captured,
+            Dictionary<string, LitModelFbxExporter.ExportResult> exports,
+            HashSet<string> projectBmds,
+            Report report)
+        {
+            foreach (var sector in captured)
+            {
+                foreach (var instance in sector.Instances)
+                {
+                    if (exports.ContainsKey(instance.ExportKey) || instance.Mesh == null)
+                        continue;
+                    var exported = LitModelFbxExporter.Export(
+                        instance.FbxPath, instance.Name, instance.Mesh, instance.Slots);
+                    exports[instance.ExportKey] = exported;
+                    report.Models++;
+                    if (!exported.Success || !exported.TexturesLinked)
+                    {
+                        report.Ready = false;
+                        report.Errors.Add((string.IsNullOrEmpty(instance.BmdPath) ? instance.Name : instance.BmdPath) +
+                            ": " + (string.IsNullOrEmpty(exported.Error) ? "FBX або текстури не готові." : exported.Error));
+                    }
+                }
+            }
+
+            ReleaseCapturedMeshes(captured);
+            var rewritten = 0;
+            foreach (var sector in captured)
+            {
+                if (sector.Instances.Count == 0)
+                {
+                    rewritten++;
+                    continue;
+                }
+
+                if (!SectorExportsReady(sector, exports))
+                {
+                    report.Ready = false;
+                    continue;
+                }
+
+                try
+                {
+                    Rewrite(sector, exports);
+                }
+                catch (Exception exception) when (
+                    exception is IOException || exception is InvalidDataException || exception is InvalidOperationException ||
+                    exception is UnauthorizedAccessException)
+                {
+                    report.Ready = false;
+                    report.Errors.Add(sector.Path + ": " + exception.Message);
+                    continue;
+                }
+
+                rewritten++;
+                report.Instances += sector.Instances.Count;
+                foreach (var instance in sector.Instances)
+                {
+                    if (LitModelFbxExporter.IsDeletableProjectBmd(instance.BmdPath))
+                        projectBmds.Add(instance.BmdPath);
+                }
+            }
+
+            return rewritten;
+        }
+
+        private static bool SectorExportsReady(
+            SectorCapture sector, Dictionary<string, LitModelFbxExporter.ExportResult> exports)
+        {
+            foreach (var instance in sector.Instances)
+            {
+                if (!exports.TryGetValue(instance.ExportKey, out var exported) ||
+                    !exported.Success || !exported.TexturesLinked || string.IsNullOrEmpty(exported.ModelPath))
+                    return false;
+            }
+
+            return true;
+        }
+
+        private static SectorCapture Capture(string sectorPath, HashSet<string> meshKeys)
         {
             var capture = new SectorCapture { Path = sectorPath };
             var root = PrefabUtility.LoadPrefabContents(sectorPath);
@@ -187,6 +268,13 @@ namespace SilverEcho.ForsakenWorld.Editor
                         continue;
                     if (!TryCaptureInstance(instance, mapFolder, out var captured))
                         continue;
+                    // One mesh copy per litmodel. Later instances and later batches only need the FBX path.
+                    if (!meshKeys.Add(captured.ExportKey) && captured.Mesh != null)
+                    {
+                        Object.DestroyImmediate(captured.Mesh);
+                        captured.Mesh = null;
+                    }
+
                     capture.Instances.Add(captured);
                 }
             }
@@ -271,7 +359,9 @@ namespace SilverEcho.ForsakenWorld.Editor
                     Object.DestroyImmediate(current);
                 }
 
-                PrefabUtility.SaveAsPrefabAsset(root, sector.Path);
+                PrefabUtility.SaveAsPrefabAsset(root, sector.Path, out bool saved);
+                if (!saved)
+                    throw new IOException("Could not save sector prefab: " + sector.Path);
             }
             finally
             {

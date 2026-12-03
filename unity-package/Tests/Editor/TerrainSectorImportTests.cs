@@ -72,8 +72,8 @@ namespace SilverEcho.ForsakenWorld.Tests
             Assert.AreEqual(2, result.TerrainAreas);
             Assert.AreEqual(2, result.SectorPrefabPaths.Count);
             var sectorOne = AssetDatabase.LoadAssetAtPath<GameObject>(result.SectorPrefabPaths[0]);
-            Assert.IsNull(sectorOne.transform.Find("Terrain/sub1").GetComponent<Terrain>());
-            Assert.IsNotNull(sectorOne.transform.Find("Terrain/sub1").GetComponentInChildren<MeshFilter>());
+            Assert.IsNotNull(sectorOne.transform.Find("Terrain/sub1").GetComponent<Terrain>());
+            Assert.IsNull(sectorOne.transform.Find("Terrain/sub1").GetComponentInChildren<MeshFilter>());
             Assert.IsNull(sectorOne.transform.Find("Terrain/sub3"));
             CollectionAssert.AreEqual(new[] { "sub1", "sub3" }, TerrainChildNames(result));
             AssertTerrainCorner(result, "sub1", new Vector3(0f, 1.5f, 2f), 0f);
@@ -81,9 +81,10 @@ namespace SilverEcho.ForsakenWorld.Tests
             Assert.IsFalse(result.Warnings.Any(w => w.Contains("sub0") || w.Contains("sub2")),
                 string.Join("\n", result.Warnings));
             string sub1 = TerrainAssetImporter.GetSectorFolder(mapFile.RelativePath, "sub1");
-            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<Mesh>(sub1 + "/Area_0000_Mesh.asset"));
-            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<Texture2D>(sub1 + "/Area_0000_Splat0.asset"));
-            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<Texture2D>(sub1 + "/Area_0000_Height.asset"));
+            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<TerrainData>(sub1 + "/Terrain.asset"));
+            Assert.IsNull(AssetDatabase.LoadAssetAtPath<Mesh>(sub1 + "/Area_0000_Mesh.asset"));
+            Assert.IsNull(AssetDatabase.LoadAssetAtPath<Texture2D>(sub1 + "/Area_0000_Splat0.asset"));
+            Assert.IsNull(AssetDatabase.LoadAssetAtPath<Texture2D>(sub1 + "/Area_0000_Height.asset"));
             Assert.IsFalse(AssetDatabase.IsValidFolder(TerrainAssetImporter.GetSectorFolder(mapFile.RelativePath, "sub0")));
             Assert.IsFalse(AssetDatabase.IsValidFolder(TerrainAssetImporter.GetSectorFolder(mapFile.RelativePath, "sub2")));
         }
@@ -131,16 +132,19 @@ namespace SilverEcho.ForsakenWorld.Tests
                 Assert.AreEqual(1, result.Areas);
                 Assert.IsFalse(result.Warnings.Any(w => w.Contains("Ground texture")), string.Join("\n", result.Warnings));
                 var terrainObject = AssetDatabase.LoadAssetAtPath<GameObject>(result.PrefabPath);
-                var material = terrainObject.GetComponentInChildren<MeshRenderer>().sharedMaterial;
-                var linked = (Texture2D)material.GetTexture("_Layer0");
+                var terrain = terrainObject.GetComponentInChildren<Terrain>();
+                var linked = terrain.terrainData.terrainLayers[0].diffuseTexture;
                 Assert.IsNotNull(linked);
-                Assert.AreSame(linked, material.GetTexture("_Layer1"));
-                var parameters = (Texture2D)material.GetTexture("_LayerParams");
-                Assert.AreEqual(new Color(0, 1, 1, 1), parameters.GetPixel(0, 0));
-                Assert.AreEqual(new Color(1, 2, 2, 1), parameters.GetPixel(1, 0));
-                Assert.IsFalse(UnityEngine.Experimental.Rendering.GraphicsFormatUtility.IsSRGBFormat(linked.graphicsFormat));
-                Assert.AreEqual(new Color32(255, 0, 0, 255), linked.GetPixels32()[0]);
-                Assert.AreEqual(new Color32(0, 255, 0, 255), linked.GetPixels32()[15]);
+                Assert.AreSame(linked, terrain.terrainData.terrainLayers[1].diffuseTexture);
+                Assert.AreEqual(new Vector2(1f, 1f), terrain.terrainData.terrainLayers[0].tileSize);
+                Assert.AreEqual(new Vector2(-2f, 0f), terrain.terrainData.terrainLayers[0].tileOffset);
+                Assert.AreEqual(new Vector2(0.5f, 0.5f), terrain.terrainData.terrainLayers[1].tileSize);
+                Assert.AreEqual(new Vector2(-4f, 0f), terrain.terrainData.terrainLayers[1].tileOffset);
+                string linkedPath = AssetDatabase.GetAssetPath(linked);
+                string expectedPath = sourceMode == 3 ? AssembledTextureImporter.GetTextureAssetPath(relative) : assetPath;
+                Assert.IsTrue(string.Equals(expectedPath, linkedPath, StringComparison.OrdinalIgnoreCase),
+                    expectedPath + " != " + linkedPath);
+                Assert.IsFalse(linkedPath.Contains("/GroundTextures/"));
                 if (sourceMode != 3) CollectionAssert.AreEqual(bytes, File.ReadAllBytes(absolute));
             }
             finally { AssetDatabase.DeleteAsset(Path.GetDirectoryName(assetPath).Replace('\\', '/')); }
@@ -185,8 +189,8 @@ namespace SilverEcho.ForsakenWorld.Tests
                 var result = TerrainAssetImporter.Import(mapFile, index, decoder, false, selectedSectorIndices: new[] { 0 });
                 Assert.IsFalse(result.Warnings.Any(w => w.Contains("Ground texture")), string.Join("\n", result.Warnings));
                 var terrain = AssetDatabase.LoadAssetAtPath<GameObject>(result.PrefabPath);
-                var material = terrain.GetComponentInChildren<MeshRenderer>().sharedMaterial;
-                Assert.AreEqual(asset, AssetDatabase.GetAssetPath(material.GetTexture("_Layer0")));
+                var layer = terrain.GetComponentInChildren<Terrain>().terrainData.terrainLayers[0];
+                Assert.AreEqual(asset, AssetDatabase.GetAssetPath(layer.diffuseTexture));
                 Assert.IsFalse(AssetDatabase.IsValidFolder(TerrainAssetImporter.GetOutputFolder(mapFile.RelativePath) + "/GroundTextures"));
             }
             finally
@@ -215,11 +219,11 @@ namespace SilverEcho.ForsakenWorld.Tests
             string sectorPath = first.SectorPrefabPaths.Single();
             string sectorGuid = AssetDatabase.AssetPathToGUID(sectorPath);
             string terrainGuid = AssetDatabase.AssetPathToGUID(first.TerrainPrefabPath);
-            string meshPath = TerrainAssetImporter.GetSectorFolder(mapFile.RelativePath, "sub1") + "/Area_0000_Mesh.asset";
-            string meshGuid = AssetDatabase.AssetPathToGUID(meshPath);
+            string terrainDataPath = TerrainAssetImporter.GetSectorFolder(mapFile.RelativePath, "sub1") + "/Terrain.asset";
+            string terrainDataGuid = AssetDatabase.AssetPathToGUID(terrainDataPath);
             var full = MapAssetImporter.Import(mapFile, index, decoder, showProgress: false);
             Assert.AreEqual(4, full.SectorPrefabPaths.Count);
-            Assert.AreEqual(meshGuid, AssetDatabase.AssetPathToGUID(meshPath));
+            Assert.AreEqual(terrainDataGuid, AssetDatabase.AssetPathToGUID(terrainDataPath));
             Assert.IsNull(AssetDatabase.LoadAssetAtPath<GameObject>(
                 MapAssetImporter.GetOutputFolder(mapFile.RelativePath) + "/" + mapFile.Name + ".prefab"));
 
@@ -548,31 +552,39 @@ namespace SilverEcho.ForsakenWorld.Tests
 
         private static void AssertTerrainCorner(MapAssetImporter.Result result, string subName, Vector3 corner, float minHeight)
         {
-            MeshFilter filter = null;
+            Terrain terrain = null;
             foreach (var sectorPath in result.SectorPrefabPaths)
             {
                 var sector = AssetDatabase.LoadAssetAtPath<GameObject>(sectorPath);
                 var child = sector.transform.Find("Terrain/" + subName);
                 if (child == null)
                     continue;
-                filter = child.GetComponentInChildren<MeshFilter>();
+                terrain = child.GetComponent<Terrain>();
                 break;
             }
-            Assert.IsNotNull(filter, subName);
-            Assert.IsNull(filter.GetComponent<Terrain>());
-            var world = filter.transform.TransformPoint(filter.sharedMesh.vertices[0]);
-            Assert.AreEqual(corner.x, world.x, 0.001f);
-            Assert.AreEqual(corner.y, world.y, 0.02f);
-            Assert.AreEqual(corner.z, world.z, 0.001f);
-            var material = filter.GetComponent<MeshRenderer>().sharedMaterial;
-            Assert.AreEqual(TerrainAssetImporter.ShaderName, material.shader.name);
-            Assert.AreEqual(minHeight, material.GetFloat("_MinHeight"), 0.001f);
-            Assert.AreEqual(1f, material.GetFloat("_UseLightmap"), 0.001f);
-            Assert.IsNotNull(material.GetTexture("_Splat0"));
-            Assert.IsNotNull(material.GetTexture("_HeightMap"));
-            Assert.IsNotNull(material.GetTexture("_Lightmap"));
-            Assert.AreEqual(1f, material.GetFloat("_UseNightLightmap"));
-            Assert.IsNotNull(material.GetTexture("_NightLightmap"));
+            Assert.IsNotNull(terrain, subName);
+            Assert.AreEqual(corner.x, terrain.transform.position.x, 0.001f);
+            Assert.LessOrEqual(terrain.transform.position.y, minHeight + 0.001f);
+            Assert.AreEqual(corner.z, terrain.transform.position.z + terrain.terrainData.size.z, 0.001f);
+            int resolution = terrain.terrainData.heightmapResolution;
+            var heights = terrain.terrainData.GetHeights(0, 0, resolution, resolution);
+            float north = terrain.transform.position.y + heights[resolution - 1, 0] * terrain.terrainData.size.y;
+            float south = terrain.transform.position.y + heights[0, 0] * terrain.terrainData.size.y;
+            Assert.AreEqual(corner.y, north, 0.02f, "north=" + north + " south=" + south +
+                " data=" + AssetDatabase.GetAssetPath(terrain.terrainData) +
+                " sizeY=" + terrain.terrainData.size.y +
+                " h00=" + heights[0, 0] + " hN=" + heights[resolution - 1, 0]);
+            string shaderName = terrain.materialTemplate.shader.name;
+            Assert.IsTrue(shaderName == TerrainAssetImporter.UrpUnityTerrainShader ||
+                shaderName == TerrainAssetImporter.HdrpUnityTerrainShader, shaderName);
+            Assert.IsNotNull(terrain.terrainData.terrainLayers);
+            Assert.Greater(terrain.terrainData.terrainLayers.Length, 0);
+            var weights = terrain.terrainData.GetAlphamaps(0, 0, 1, 1);
+            Assert.AreEqual(200f / 255f, weights[0, 0, 1], 0.02f);
+            Assert.AreEqual(1f - 200f / 255f, weights[0, 0, 0], 0.02f);
+            string folder = System.IO.Path.GetDirectoryName(AssetDatabase.GetAssetPath(terrain.terrainData)).Replace('\\', '/');
+            Assert.IsNull(AssetDatabase.LoadAssetAtPath<Texture2D>(folder + "/Area_0000_Lightmap.asset"));
+            Assert.IsNull(AssetDatabase.LoadAssetAtPath<Texture2D>(folder + "/Area_0000_NightLightmap.asset"));
         }
     }
 }
